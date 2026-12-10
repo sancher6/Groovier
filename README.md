@@ -1,158 +1,175 @@
-# Discord Music Bot - Setup Guide
+# Groovier
 
-A Discord music bot with queue management, playlist saving, and a live web interface to view the current queue and playlists.
+A Discord music bot with queue management, saved playlists, smart autoplay, and a live web page showing what's playing.
 
 ## Features
 
-### Discord Bot Commands
-- `!join` - Join your current voice channel
-- `!leave` - Leave the voice channel and clear queue
-- `!play <song/URL>` - Play a song (YouTube URL or search query)
-- `!pause` - Pause the current song
-- `!resume` - Resume the paused song
-- `!skip` - Skip the current song
-- `!queue` - Show the current queue
-- `!clear` - Clear the entire queue
-- `!nowplaying` - Show currently playing song
-- `!playlist_save <name>` - Save current queue as a playlist
-- `!playlist_load <name>` - Load a saved playlist
-- `!playlist_list` - List all saved playlists
-- `!playlist_delete <name>` - Delete a saved playlist
+- Play songs from YouTube by URL or search
+- A queue you can page through, reorder, shuffle and trim
+- Saved playlists
+- **Smart autoplay**: when the queue runs out, Groovier keeps playing similar songs
+- **Idle disconnect**: leaves the voice channel after 10 minutes with nothing playing
+- **Web interface**: a live view of the current song, the queue and saved playlists that refreshes every 5 seconds
 
-### Web Interface
-- Real-time view of currently playing song
-- Live queue display
-- View all saved playlists
-- Auto-refreshes every 5 seconds
-- Distinctive retro-futuristic design with vinyl record animation
+## Commands
 
-## Prerequisites
+The command prefix is `-`. Run `-help` in Discord to see all commands.
 
-1. **Python 3.11 or higher**
-2. **FFmpeg** - Required for audio playback
-3. **Discord Bot Token** - Create a bot at https://discord.com/developers/applications
-4. **Cloudflare Tunnel** (optional) - For external access to web interface
+### Playback
 
-## Installation
+| Command | Short | Description |
+|---|---|---|
+| `-join` | | Join your voice channel |
+| `-leave` | | Leave the voice channel and clear the queue |
+| `-play <song or URL>` | `-p` | Play a song, or add it to the queue if something is already playing |
+| `-pause` | | Pause the current song |
+| `-resume` | | Resume the paused song |
+| `-next` | `-n` | Skip the current song |
+| `-nowplaying` | `-current` | Show the current song |
+| `-autoplay` | `-ap` | Turn autoplay on or off |
 
-### 1. Configure the Bot
+### Queue
 
-Edit `discord_music_bot.py` and replace the token:
+| Command | Short | Description |
+|---|---|---|
+| `-queue` | `-q` | Show the queue. React with ⬅️ ➡️ to change pages |
+| `-remove <position>` | `-r` | Remove the song at that position |
+| `-move <from> <to>` | `-mv` | Move a song to a new position, e.g. `-mv 15 1` |
+| `-shuffle` | `-s` | Shuffle the upcoming songs |
+| `-clear` | | Clear the queue |
 
-```python
-DISCORD_TOKEN = 'YOUR_BOT_TOKEN_HERE'
+Positions are the numbers shown in `-queue`, starting at 1.
+
+### Playlists
+
+| Command | Description |
+|---|---|
+| `-playlist_save <name>` | Save the current song and queue as a playlist |
+| `-playlist_load <name>` | Add a saved playlist to the queue |
+| `-playlist_list` | List saved playlists |
+| `-playlist_delete <name>` | Delete a saved playlist |
+
+### Autoplay
+
+When autoplay is on and the queue runs out, Groovier queues a song similar to the last one played, using YouTube's auto-generated "Mix" for that song. Autoplay songs show up as requested by "🤖 Autoplay".
+
+- It won't repeat any of the last 50 songs played.
+- It stops when no one is left in the voice channel, so the idle disconnect still applies.
+- Songs you queue yourself always take priority.
+- Autoplay is off when the bot starts. Run `-autoplay` to turn it on.
+
+You can change how many related songs it looks through and how many recent songs it avoids with `AUTOPLAY_CANDIDATES` and `AUTOPLAY_HISTORY_SIZE` in [`src/groovier/constants.py`](src/groovier/constants.py).
+
+## Setup
+
+### Prerequisites
+
+- **Python 3.11+** and [**uv**](https://docs.astral.sh/uv/)
+- **FFmpeg**, available on your `PATH`
+- **A Discord bot token** from the [Discord Developer Portal](https://discord.com/developers/applications)
+
+### Create the Discord bot
+
+1. In the Developer Portal, create an application and add a bot.
+2. Under **Bot → Privileged Gateway Intents**, turn on **Message Content Intent**.
+3. Invite the bot with these permissions: **Send Messages**, **Embed Links**, **Add Reactions**, **Read Message History**, **Connect**, **Speak**, and **Manage Messages**.
+
+   Manage Messages lets the bot remove a user's ⬅️ ➡️ reaction after it changes the queue page, so the arrow can be clicked again. Without it, users have to remove their reaction and add it again to change pages.
+
+### Configure
+
+Create `src/groovier/scripts/.env` containing your token:
+
+```env
+DISCORD_TOKEN=your-bot-token
 ```
 
-Or set it as an environment variable:
+### Run locally
 
 ```bash
-export DISCORD_TOKEN='YOUR_BOT_TOKEN_HERE'
+uv sync
+uv run local   # Discord bot
+uv run web     # web interface, in a second terminal
 ```
 
-## Running the Bot
+The web interface runs at `http://localhost:5000`.
 
-### Start the Discord Bot
+## Running with Docker
+
+The image runs either the bot or the web app depending on its command (`local` or `web`), so you run two containers from the same image.
+
+The bot writes the queue and playlists to files, and the web app reads them. **Both containers must mount the same volume for those files**, otherwise the web page never shows what the bot is playing. Set the file locations with the `QUEUE_FILE` and `PLAYLISTS_FILE` environment variables:
+
+```yaml
+services:
+  groovier-bot:
+    image: ghcr.io/richbustamante/groovier:latest
+    command: local
+    restart: unless-stopped
+    env_file:
+      - .env            # contains DISCORD_TOKEN
+    volumes:
+      - groovier_data:/data
+    environment:
+      - QUEUE_FILE=/data/current_queue.json
+      - PLAYLISTS_FILE=/data/playlists.json
+
+  groovier-web:
+    image: ghcr.io/richbustamante/groovier:latest
+    command: web
+    restart: unless-stopped
+    ports:
+      - 5000:5000
+    volumes:
+      - groovier_data:/data
+    environment:
+      - QUEUE_FILE=/data/current_queue.json
+      - PLAYLISTS_FILE=/data/playlists.json
+
+volumes:
+  groovier_data:
+```
+
+Mount the volume at `/data` (or any folder other than `/app`). `/app` holds the code, and a volume mounted there would keep running the old code after you pull a new image.
+
+To build and publish the image yourself:
 
 ```bash
-python discord_music_bot.py
+docker build -t ghcr.io/<your-user>/groovier:latest .
+docker push ghcr.io/<your-user>/groovier:latest
 ```
 
-### Start the Web Interface
+## Sharing the web interface with Cloudflare Tunnel
 
-In a separate terminal:
+Cloudflare Tunnel lets your server members open the web page without exposing a port on your network.
 
-```bash
-python web_app.py
-```
+1. Install `cloudflared` ([downloads](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)). On Windows, run `winget install --id Cloudflare.cloudflared`.
+2. For a quick temporary URL, run:
 
-The web interface will be available at `http://localhost:5000`
+   ```bash
+   cloudflared tunnel --url http://localhost:5000
+   ```
 
-## Setting Up Cloudflare Tunnel
+3. For a permanent hostname, create a tunnel in the Cloudflare Zero Trust dashboard and point it at the web app. Use `http://localhost:5000` for a local run, or the host and port of the `groovier-web` container for Docker.
 
-To make the web interface accessible to your Discord server members:
+Share the URL with your server so members can see what's playing.
 
-### 1. Install Cloudflare Tunnel
-
-**Windows:**
-- Download from https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/
-
-**macOS:**
-```bash
-brew install cloudflare/cloudflare/cloudflared
-```
-
-**Linux:**
-```bash
-wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
-sudo dpkg -i cloudflared-linux-amd64.deb
-```
-
-### 2. Authenticate Cloudflare Tunnel
-
-```bash
-cloudflared tunnel login
-```
-
-This will open a browser window to authenticate with your Cloudflare account.
-
-### 3. Create a Tunnel
-
-First run application
-```bash
-python web_app.py
-```
-
-Then create tunnel
-```bash
-winget install --id Cloudflare.cloudflared
-``` 
-
-## Usage Guide
-
-### Playing Music
-
-1. Join a voice channel in Discord
-2. Type `!join` to make the bot join your channel
-3. Type `!play <song name or URL>` to add songs to the queue
-4. Multiple users can add songs - they'll be added to the queue in order
-
-### Managing Queue
-
-- See what's playing: `!nowplaying`
-- View the queue: `!queue`
-- Skip a song: `!skip`
-- Pause/Resume: `!pause` and `!resume`
-- Clear everything: `!clear`
-
-### Creating Playlists
-
-1. Add songs to the queue using `!play`
-2. Save the queue as a playlist: `!playlist_save My Playlist`
-3. Later, load it anytime: `!playlist_load My Playlist`
-4. View all playlists: `!playlist_list`
-
-### Viewing the Web Interface
-
-1. Open the URL in your browser (either `http://localhost:5000` or your Cloudflare Tunnel URL)
-2. The page will automatically refresh every 5 seconds
-3. You'll see:
-   - Current playback status (Playing/Paused/Stopped)
-   - Currently playing song with animated vinyl record
-   - Upcoming songs in the queue
-   - All saved playlists
-
-Share the Cloudflare Tunnel URL with your Discord server members so they can view what's playing!
-
-## File Structure
+## Project structure
 
 ```
-discord-music-bot/
-├── discord_music_bot.py    # Main Discord bot
-├── web_app.py              # Flask web application
-├── templates/
-│   └── index.html          # Web interface
-├── requirements.txt        # Python dependencies
-├── playlists.json         # Saved playlists (auto-generated)
-├── current_queue.json     # Current queue state (auto-generated)
-└── README.md              # This file
+Groovier/
+├── src/groovier/
+│   ├── constants.py              # File paths, autoplay, yt-dlp and FFmpeg settings
+│   ├── models/
+│   │   ├── music_player.py       # Queue, playback, autoplay and idle disconnect
+│   │   └── song.py               # Song model
+│   └── scripts/
+│       ├── discord_music_bot.py  # Discord bot and commands (`uv run local`)
+│       ├── web_app.py            # Flask web app (`uv run web`)
+│       └── templates/index.html  # Web interface
+├── Dockerfile
+├── docker-compose.yml
+└── pyproject.toml
 ```
+
+`playlists.json` and `current_queue.json` are created automatically, in the project root by default or wherever `PLAYLISTS_FILE` and `QUEUE_FILE` point.
