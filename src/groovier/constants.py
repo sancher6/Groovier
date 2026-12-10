@@ -1,6 +1,14 @@
+import os
+from pathlib import Path
+
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
 # Configuration
-PLAYLISTS_FILE = 'playlists.json'
-QUEUE_FILE = 'current_queue.json'
+# In Docker the bot and web app run in separate containers, so these must point
+# at a volume both containers mount (see docker-compose.yml). Locally they
+# default to the project root.
+PLAYLISTS_FILE = Path(os.getenv('PLAYLISTS_FILE', ROOT_DIR / 'playlists.json'))
+QUEUE_FILE = Path(os.getenv('QUEUE_FILE', ROOT_DIR / 'current_queue.json'))
 
 # YT-DLP options
 YTDL_FORMAT_OPTIONS = {
@@ -17,8 +25,7 @@ YTDL_FORMAT_OPTIONS = {
     'source_address': '0.0.0.0',
     'extract_flat': False,
 }
-
 FFMPEG_OPTIONS = {
-    'before_options': '-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5',
+    'before_options': '-loglevel debug -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5',
     'options': '-vn'
 }

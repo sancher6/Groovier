@@ -2,7 +2,7 @@ from flask import Flask, render_template, jsonify
 from flask_cors import CORS
 import json
 from pathlib import Path
-from groovier.constants import * 
+from groovier.constants import PLAYLISTS_FILE, QUEUE_FILE
 
 app = Flask(__name__)
 CORS(app)

@@ -13,3 +13,5 @@ __pycache__/
 current_queue.json
 
 CLOUDFLARE_SETUP.md
+
+temp.yaml

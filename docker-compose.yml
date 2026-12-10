@@ -1,26 +1,36 @@
+x-groovier-data: &groovier-data
+  # The bot writes these files and the web app reads them, so both containers
+  # must mount the same volume. Only data goes here, never /app (the code), or
+  # image updates would be hidden behind the old volume contents.
+  volumes:
+    - groovier_data:/data
+  environment:
+    - QUEUE_FILE=/data/current_queue.json
+    - PLAYLISTS_FILE=/data/playlists.json
+
 services:
+  # Groovier
   discord-bot:
-    build: .
-    container_name: groovier-bot
+    <<: *groovier-data
+    image: ghcr.io/richbustamante/groovier:latest
     command: local
     restart: unless-stopped
-
     env_file:
-      - ./src/groovier/scripts/.env
-
-    volumes:
-      - ./playlists.json:/app/playlists.json:rw
-      - ./current_queue.json:/app/current_queue.json:rw
-
-  web:
-    build: .
+      - /app/src/groovier/scripts/.env
+    networks:
+      - web
+  groovier-web:
+    <<: *groovier-data
+    image: ghcr.io/richbustamante/groovier:latest
     container_name: groovier-web
     command: web
     restart: unless-stopped
-
-    ports:
-      - "5000:5000"
-
-    volumes:
-      - ./playlists.json:/app/playlists.json:rw
-      - ./current_queue.json:/app/current_queue.json:rw
+    expose:
+      - "5000"
+    networks:
+      - web
+volumes:
+  groovier_data:
+networks:
+  web:
+    driver: bridge

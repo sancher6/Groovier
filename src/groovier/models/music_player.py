@@ -1,7 +1,9 @@
 import json
+import random
 import asyncio
 import yt_dlp
 import discord
+import subprocess
 
 from pathlib import Path
 from collections import deque
@@ -20,6 +22,40 @@ class MusicPlayer:
         self.playlists = self.load_playlists()
         self.is_playing = False
         self.is_paused = False
+        self.idle_task = None
+        self.idle_since = None
+
+    async def idle_disconnect(self):
+        """Disconnect from voice after 10 minutes of inactivity."""
+        idle_seconds = 0
+
+        while True:
+            await asyncio.sleep(30)
+
+            if not self.voice_client or not self.voice_client.is_connected():
+                idle_seconds = 0
+                continue
+
+            if self.is_playing or self.is_paused or len(self.queue) > 0:
+                idle_seconds = 0
+                continue
+
+            idle_seconds += 30
+
+            if idle_seconds >= 600:
+                print("Bot has been idle for 10 minutes. Disconnecting.")
+                try:
+                    await self.voice_client.disconnect()
+                except Exception as e:
+                    print(f"Error during idle disconnect: {e}")
+
+                self.voice_client = None
+                self.queue.clear()
+                self.current_song = None
+                self.is_playing = False
+                self.is_paused = False
+                self.save_queue_state()
+                idle_seconds = 0
 
     def load_playlists(self):
         """Load saved playlists from file"""
@@ -76,7 +112,7 @@ class MusicPlayer:
             self.is_playing = True
             self.is_paused = False
             
-            try:
+            try:        
                 source = discord.FFmpegPCMAudio(self.current_song.url, **FFMPEG_OPTIONS)
                 self.voice_client.play(
                     source,
@@ -101,3 +137,40 @@ class MusicPlayer:
         
         if not self.is_playing and self.voice_client:
             await self.play_next()
+
+    def remove_from_queue(self, index):
+        """Remove a song from the queue by its index."""
+        if index < 0 or index >= len(self.queue):
+            return None
+
+        queue_list = list(self.queue)
+        removed_song = queue_list.pop(index)
+
+        self.queue = deque(queue_list)
+        self.save_queue_state()
+
+        return removed_song
+
+    def shuffle_queue(self):
+        """Shuffle the upcoming songs in the queue (the current song keeps playing). Returns the number of songs shuffled."""
+        queue_list = list(self.queue)
+        random.shuffle(queue_list)
+
+        self.queue = deque(queue_list)
+        self.save_queue_state()
+
+        return len(queue_list)
+
+    def move_in_queue(self, from_index, to_index):
+        """Move a song from one queue index to another (0-indexed). Returns the song, or None if an index is invalid."""
+        if not (0 <= from_index < len(self.queue)) or not (0 <= to_index < len(self.queue)):
+            return None
+
+        queue_list = list(self.queue)
+        song = queue_list.pop(from_index)
+        queue_list.insert(to_index, song)
+
+        self.queue = deque(queue_list)
+        self.save_queue_state()
+
+        return song

@@ -1,4 +1,4 @@
-src/groovier/scripts/.env
 __pycache__
 *.pyc
 .git
+temp.yaml

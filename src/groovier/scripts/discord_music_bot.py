@@ -1,11 +1,14 @@
+import asyncio
 import discord
 import os
+import traceback
 
 from discord.ext import commands
 from discord.ext.commands.errors import (
     MissingPermissions,
     CommandNotFound,
     ExpectedClosingQuoteError,
+    UserInputError,
 )
 
 from dotenv import load_dotenv
@@ -20,7 +23,7 @@ DISCORD_TOKEN = os.getenv('DISCORD_TOKEN')
 intents = discord.Intents.default()
 intents.message_content = True
 intents.voice_states = True
-bot = commands.Bot(command_prefix='!', intents=intents)
+bot = commands.Bot(command_prefix='-', intents=intents)
 
 
 # Global player instance
@@ -36,12 +39,17 @@ async def on_ready():
     print(f'{bot.user} has connected to Discord!')
     await bot.change_presence(activity=discord.Game(name="with your mind! Use -help"))
     player.save_queue_state()
+    if player.idle_task is None:
+        player.idle_task = asyncio.create_task(
+            player.idle_disconnect()
+        )    
 
 @bot.event
 async def on_error(event, *args, **kwargs):
-    for arg in args:
-        if isinstance(arg, Exception):
-            raise arg    
+    # discord.py calls this from inside an except block; the actual exception
+    # is in sys.exc_info(), not in args (args are the event's arguments).
+    print(f"Unhandled exception in event '{event}':")
+    traceback.print_exc()
 
 @bot.event
 async def on_command_error(ctx, error):
@@ -57,9 +65,14 @@ async def on_command_error(ctx, error):
         await ctx.channel.send("Command not found")
     elif isinstance(error, ExpectedClosingQuoteError):
         await ctx.channel.send("Command not found")
+    elif isinstance(error, UserInputError):
+        # Bad or missing arguments, e.g. `-mv abc 2` or `-r` with a non-number
+        usage = f"-{ctx.command.qualified_name} {ctx.command.signature}".strip()
+        await ctx.channel.send(f"Invalid arguments. Usage: `{usage}`")
     else:
         await ctx.channel.send("Something went wrong...")
-        raise error.original        
+        # Not every error wraps an original exception, so fall back to the error itself
+        raise getattr(error, "original", error)
 
 #####################################################################################################################################
 # Core Commands
@@ -98,7 +111,7 @@ async def join(ctx):
 #####################################################################################################################################
 
 
-@bot.command(name='play', help='Play a song (URL or search query)')
+@bot.command(name='play', aliases=["p"], help='Play a song (URL or search query)')
 async def play(ctx, *, query):
     if not ctx.author.voice:
         await ctx.send("You need to be in a voice channel!")
@@ -146,8 +159,53 @@ async def resume(ctx):
     else:
         await ctx.send("Nothing is paused!")
 
+@bot.command(name='remove', aliases=["r"], help='Remove a song from queue')
+async def remove(ctx, index: int = None):
+    """Remove a song from the queue by index."""
+    if index is None:
+        await ctx.send("Usage: `-r <index>`")
+        return
 
-@bot.command(name='skip', help='Skip the current song')
+    removed_song = player.remove_from_queue(index-1)
+
+    if removed_song is None:
+        await ctx.send(
+            f"Invalid queue index. Queue contains {len(player.queue)} songs."
+        )
+        return
+
+    await ctx.send(f"Removed **{removed_song.title}** from the queue.")
+
+
+@bot.command(name='shuffle', aliases=["s"], help='Shuffle the songs in the queue')
+async def shuffle(ctx):
+    if len(player.queue) < 2:
+        await ctx.send("Need at least 2 songs in the queue to shuffle!")
+        return
+
+    count = player.shuffle_queue()
+    await ctx.send(f"🔀 Shuffled {count} songs in the queue!")
+
+
+@bot.command(name='move', aliases=["mv"], help='Move a song to a new position in the queue')
+async def move(ctx, from_index: int = None, to_index: int = None):
+    """Move a song in the queue from one position to another (1-indexed, as shown in -q)."""
+    if from_index is None or to_index is None:
+        await ctx.send("Usage: `-mv <from> <to>`")
+        return
+
+    moved_song = player.move_in_queue(from_index - 1, to_index - 1)
+
+    if moved_song is None:
+        await ctx.send(
+            f"Invalid queue index. Queue contains {len(player.queue)} songs."
+        )
+        return
+
+    await ctx.send(f"Moved **{moved_song.title}** to position {to_index}.")
+
+
+@bot.command(name='next', aliases=["n"],  help='Skip the current song')
 async def skip(ctx):
     if player.voice_client and player.voice_client.is_playing():
         player.voice_client.stop()
@@ -156,14 +214,20 @@ async def skip(ctx):
         await ctx.send("Nothing is playing right now!")
 
 
-@bot.command(name='queue', help='Show the current queue')
-async def show_queue(ctx):
-    if not player.current_song and len(player.queue) == 0:
-        await ctx.send("The queue is empty!")
-        return
-    
+QUEUE_PAGE_SIZE = 10
+QUEUE_PAGE_TIMEOUT = 120  # seconds the arrows stay active after the last use
+PREV_EMOJI = "⬅️"
+NEXT_EMOJI = "➡️"
+
+
+def queue_page_count():
+    return max(1, -(-len(player.queue) // QUEUE_PAGE_SIZE))  # ceiling division
+
+
+def build_queue_embed(page):
+    """Build the queue embed for a 0-indexed page."""
     embed = discord.Embed(title="🎵 Music Queue", color=discord.Color.blue())
-    
+
     if player.current_song:
         status = "⏸️ Paused" if player.is_paused else "▶️ Playing"
         embed.add_field(
@@ -171,18 +235,69 @@ async def show_queue(ctx):
             value=f"**{player.current_song.title}**\nRequested by: {player.current_song.requester}",
             inline=False
         )
-    
-    if len(player.queue) > 0:
-        queue_text = "\n".join([
-            f"{i+1}. **{song.title}** - {song.requester}"
-            for i, song in enumerate(list(player.queue)[:10])
-        ])
+
+    songs = list(player.queue)
+    if songs:
+        start = page * QUEUE_PAGE_SIZE
+        queue_text = "\n".join(
+            f"{i + 1}. **{song.title}** - {song.requester}"
+            for i, song in enumerate(songs[start:start + QUEUE_PAGE_SIZE], start=start)
+        )
         embed.add_field(name="Up Next", value=queue_text, inline=False)
-        
-        if len(player.queue) > 10:
-            embed.add_field(name="", value=f"...and {len(player.queue) - 10} more", inline=False)
-    
-    await ctx.send(embed=embed)
+    elif not player.current_song:
+        embed.description = "The queue is empty!"
+
+    embed.set_footer(text=f"Page {page + 1}/{queue_page_count()} • {len(songs)} songs in queue")
+    return embed
+
+
+@bot.command(name='queue', aliases=["q"], help='Show the current queue (use ⬅️ ➡️ to change pages)')
+async def show_queue(ctx):
+    if not player.current_song and len(player.queue) == 0:
+        await ctx.send("The queue is empty!")
+        return
+
+    page = 0
+    message = await ctx.send(embed=build_queue_embed(page))
+
+    if queue_page_count() <= 1:
+        return
+
+    await message.add_reaction(PREV_EMOJI)
+    await message.add_reaction(NEXT_EMOJI)
+
+    def check(reaction, user):
+        return (
+            reaction.message.id == message.id
+            and str(reaction.emoji) in (PREV_EMOJI, NEXT_EMOJI)
+            and not user.bot
+        )
+
+    while True:
+        try:
+            reaction, user = await bot.wait_for("reaction_add", timeout=QUEUE_PAGE_TIMEOUT, check=check)
+        except asyncio.TimeoutError:
+            try:
+                await message.clear_reactions()
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+            break
+
+        # The queue may have changed since the message was sent, so recompute the page count
+        pages = queue_page_count()
+        if str(reaction.emoji) == NEXT_EMOJI:
+            page = (page + 1) % pages
+        else:
+            page = (page - 1) % pages
+
+        await message.edit(embed=build_queue_embed(page))
+
+        # Remove the user's reaction so they can click the same arrow again
+        # (needs the Manage Messages permission; otherwise they can un-react and react again)
+        try:
+            await message.remove_reaction(reaction.emoji, user)
+        except (discord.Forbidden, discord.HTTPException):
+            pass
 
 
 @bot.command(name='clear', help='Clear the entire queue')
@@ -258,7 +373,7 @@ async def delete_playlist(ctx, *, name):
     await ctx.send(f"🗑️ Deleted playlist **{name}**")
 
 
-@bot.command(name='nowplaying', help='Show currently playing song')
+@bot.command(name='nowplaying', aliases=["current"], help='Show currently playing song')
 async def now_playing(ctx):
     if not player.current_song:
         await ctx.send("Nothing is playing right now!")
