@@ -127,8 +127,8 @@ async def play(ctx, *, query):
         await ctx.send("❌ Could not find that song!")
         return
     
-    song_url, title, duration, thumbnail = result
-    song = Song(song_url, title, duration, thumbnail, str(ctx.author))
+    song_url, title, duration, thumbnail, video_id = result
+    song = Song(song_url, title, duration, thumbnail, str(ctx.author), video_id)
     
     await player.add_to_queue(song)
     
@@ -175,6 +175,20 @@ async def remove(ctx, index: int = None):
         return
 
     await ctx.send(f"Removed **{removed_song.title}** from the queue.")
+
+
+@bot.command(name='autoplay', aliases=["ap"], help='Toggle autoplay of similar songs when the queue runs out')
+async def autoplay(ctx):
+    player.autoplay = not player.autoplay
+    player.save_queue_state()
+
+    if player.autoplay:
+        await ctx.send("🤖 Autoplay **enabled**: I'll queue similar songs when the queue runs out.")
+        # If the bot is already sitting idle in a channel, start right away from the last song
+        if player.voice_client and not player.is_playing and len(player.queue) == 0 and player.history:
+            await player.autoplay_next(player.history[-1])
+    else:
+        await ctx.send("⏹️ Autoplay **disabled**.")
 
 
 @bot.command(name='shuffle', aliases=["s"], help='Shuffle the songs in the queue')

@@ -13,6 +13,14 @@ from groovier.models.song import Song
 
 ytdl = yt_dlp.YoutubeDL(YTDL_FORMAT_OPTIONS)
 
+# Lists the entries of a YouTube Mix playlist without resolving every video
+ytdl_related = yt_dlp.YoutubeDL({
+    'quiet': True,
+    'no_warnings': True,
+    'extract_flat': 'in_playlist',
+    'playlistend': AUTOPLAY_CANDIDATES,
+})
+
 class MusicPlayer:
     def __init__(self, bot):
         self.bot = bot
@@ -24,6 +32,9 @@ class MusicPlayer:
         self.is_paused = False
         self.idle_task = None
         self.idle_since = None
+        self.autoplay = False
+        # Recently played video IDs, so autoplay doesn't loop the same songs
+        self.history = deque(maxlen=AUTOPLAY_HISTORY_SIZE)
 
     async def idle_disconnect(self):
         """Disconnect from voice after 10 minutes of inactivity."""
@@ -80,7 +91,8 @@ class MusicPlayer:
             'current_song': self.current_song.to_dict() if self.current_song else None,
             'queue': [s.to_dict() for s in self.queue],
             'is_playing': self.is_playing,
-            'is_paused': self.is_paused
+            'is_paused': self.is_paused,
+            'autoplay': self.autoplay,
         }
         with open(QUEUE_FILE, 'w') as f:
             json.dump(queue_data, f, indent=2)
@@ -99,20 +111,86 @@ class MusicPlayer:
             title = data['title']
             duration = data.get('duration', 0)
             thumbnail = data.get('thumbnail', '')
-            
-            return song_url, title, duration, thumbnail
+            video_id = data.get('id')
+
+            return song_url, title, duration, thumbnail, video_id
         except Exception as e:
             print(f"Error searching song: {e}")
             return None
 
+    def has_listeners(self):
+        """True if anyone other than bots is in the bot's voice channel."""
+        if not self.voice_client or not self.voice_client.channel:
+            return False
+        return any(not member.bot for member in self.voice_client.channel.members)
+
+    async def find_related_song(self, last_video_id):
+        """Find a track related to last_video_id using YouTube's auto-generated Mix playlist."""
+        mix_url = f"https://www.youtube.com/watch?v={last_video_id}&list=RD{last_video_id}"
+        loop = asyncio.get_event_loop()
+        data = await loop.run_in_executor(None, lambda: ytdl_related.extract_info(mix_url, download=False))
+
+        for entry in (data or {}).get('entries') or []:
+            video_id = entry.get('id') if entry else None
+            if video_id and video_id != last_video_id and video_id not in self.history:
+                result = await self.search_song(f"https://www.youtube.com/watch?v={video_id}")
+                if result:
+                    return result
+        return None
+
+    async def autoplay_next(self, last_video_id):
+        """Queue and play a track similar to last_video_id when the queue has run out."""
+        if not last_video_id:
+            return
+        if not self.voice_client or not self.voice_client.is_connected():
+            return
+        # Don't keep the channel busy when nobody is listening; let the idle timeout disconnect instead
+        if not self.has_listeners():
+            return
+
+        try:
+            result = await self.find_related_song(last_video_id)
+        except Exception as e:
+            print(f"Autoplay failed to find a related song: {e}")
+            return
+
+        if not result:
+            print("Autoplay found no related songs.")
+            return
+
+        # Things may have changed while searching: autoplay turned off, bot left,
+        # or someone queued/started a song themselves. In those cases, do nothing.
+        if (
+            not self.autoplay
+            or not self.voice_client
+            or not self.voice_client.is_connected()
+            or self.voice_client.is_playing()
+            or len(self.queue) > 0
+        ):
+            return
+
+        song_url, title, duration, thumbnail, video_id = result
+        self.queue.append(Song(song_url, title, duration, thumbnail, "🤖 Autoplay", video_id))
+        await self.play_next()
+
     async def play_next(self):
         """Play the next song in queue"""
+        if not self.voice_client or not self.voice_client.is_connected():
+            # Bot left the channel; nothing to play to
+            self.current_song = None
+            self.is_playing = False
+            self.is_paused = False
+            self.save_queue_state()
+            return
+
         if len(self.queue) > 0:
             self.current_song = self.queue.popleft()
             self.is_playing = True
             self.is_paused = False
-            
-            try:        
+            if self.current_song.video_id:
+                self.history.append(self.current_song.video_id)
+
+            try:
                 source = discord.FFmpegPCMAudio(self.current_song.url, **FFMPEG_OPTIONS)
                 self.voice_client.play(
                     source,
@@ -125,10 +203,14 @@ class MusicPlayer:
                 print(f"Error playing song: {e}")
                 await self.play_next()
         else:
+            last_song = self.current_song
             self.current_song = None
             self.is_playing = False
             self.is_paused = False
             self.save_queue_state()
+
+            if self.autoplay and last_song:
+                await self.autoplay_next(last_song.video_id)
 
     async def add_to_queue(self, song):
         """Add a song to the queue"""

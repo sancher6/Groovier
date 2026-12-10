@@ -10,6 +10,10 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 PLAYLISTS_FILE = Path(os.getenv('PLAYLISTS_FILE', ROOT_DIR / 'playlists.json'))
 QUEUE_FILE = Path(os.getenv('QUEUE_FILE', ROOT_DIR / 'current_queue.json'))
 
+# Autoplay
+AUTOPLAY_CANDIDATES = 25    # how many related tracks to look through
+AUTOPLAY_HISTORY_SIZE = 50  # recently played songs autoplay won't repeat
+
 # YT-DLP options
 YTDL_FORMAT_OPTIONS = {
     'format': 'bestaudio/best',
