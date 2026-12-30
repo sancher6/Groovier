@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 from groovier.models.music_player import MusicPlayer
 from groovier.models.song import Song
 from groovier.models.spotify import SpotifyError, is_spotify_link
+from groovier.scripts.help_command import GroovierHelp
 from groovier.constants import *
 
 # Bot setup
@@ -24,7 +25,13 @@ DISCORD_TOKEN = os.getenv('DISCORD_TOKEN')
 intents = discord.Intents.default()
 intents.message_content = True
 intents.voice_states = True
-bot = commands.Bot(command_prefix='-', intents=intents)
+bot = commands.Bot(command_prefix='-', intents=intents, help_command=GroovierHelp())
+
+# Categories for -help (see help_command.py)
+CATEGORY_PLAYBACK = "🎵 Playback"
+CATEGORY_QUEUE = "📜 Queue"
+CATEGORY_PLAYLISTS = "💾 Playlists"
+CATEGORY_VOICE = "🔊 Voice"
 
 
 # Global player instance
@@ -63,13 +70,14 @@ async def on_command_error(ctx, error):
         # Handle missing permissions
         await ctx.channel.send("Permission denied.")
     elif isinstance(error, CommandNotFound):
-        await ctx.channel.send("Command not found")
+        await ctx.channel.send("I don't know that command. Type `-help` to see them all.")
     elif isinstance(error, ExpectedClosingQuoteError):
-        await ctx.channel.send("Command not found")
+        await ctx.channel.send("A quote mark (\") isn't closed. Close it, or leave the quotes out.")
     elif isinstance(error, UserInputError):
         # Bad or missing arguments, e.g. `-mv abc 2` or `-r` with a non-number
-        usage = f"-{ctx.command.qualified_name} {ctx.command.signature}".strip()
-        await ctx.channel.send(f"Invalid arguments. Usage: `{usage}`")
+        name = ctx.command.qualified_name
+        usage = f"-{name} {ctx.command.signature}".strip()
+        await ctx.channel.send(f"That's not quite right. Usage: `{usage}`. Type `-help {name}` for examples.")
     else:
         await ctx.channel.send("Something went wrong...")
         # Not every error wraps an original exception, so fall back to the error itself
@@ -79,7 +87,14 @@ async def on_command_error(ctx, error):
 # Core Commands
 #####################################################################################################################################
 
-@bot.command(name='leave', help='Leave the voice channel')
+@bot.command(
+    name='leave',
+    brief='Leave the voice channel and clear the queue',
+    help=(
+        'Disconnects the bot from voice and clears the queue. Saved playlists are kept.'
+    ),
+    extras={'category': CATEGORY_VOICE, 'examples': ['-leave']},
+)
 async def leave(ctx):
     if player.voice_client:
         await player.voice_client.disconnect()
@@ -93,7 +108,15 @@ async def leave(ctx):
     else:
         await ctx.send("I'm not in a voice channel!")
 
-@bot.command(name='join', help='Join the voice channel')
+@bot.command(
+    name='join',
+    brief='Join your voice channel',
+    help=(
+        "Brings the bot into the voice channel you're in, or moves it there if it's in another one.\n"
+        'You rarely need this: `-play` and `-playlist_load` join automatically.'
+    ),
+    extras={'category': CATEGORY_VOICE, 'examples': ['-join']},
+)
 async def join(ctx):
     if not ctx.author.voice:
         await ctx.send("You need to be in a voice channel to use this command!")
@@ -141,7 +164,20 @@ async def queue_spotify(ctx, link):
     return True
 
 
-@bot.command(name='play', aliases=["p"], help='Play a song (YouTube URL, Spotify link or search)')
+@bot.command(
+    name='play',
+    aliases=['p'],
+    brief='Play a song, or add it to the queue',
+    usage='<song name or link>',
+    help=(
+        "Plays a song right away, or adds it to the end of the queue if something is already playing. Joins your voice channel if the bot isn't in one.\n\n"
+        'You can give it:\n'
+        '• **A search**: the first YouTube result is played\n'
+        '• **A YouTube link**\n'
+        '• **A Spotify track, album or playlist link**: every song is added (up to 500). Songs are played from YouTube, and the playlist must be public.'
+    ),
+    extras={'category': CATEGORY_PLAYBACK, 'examples': ['-play never gonna give you up', '-p https://www.youtube.com/watch?v=dQw4w9WgXcQ', '-play https://open.spotify.com/playlist/...']},
+)
 async def play(ctx, *, query):
     if not ctx.author.voice:
         await ctx.send("You need to be in a voice channel!")
@@ -172,7 +208,14 @@ async def play(ctx, *, query):
         await ctx.send(f"▶️ Now playing: **{title}**")
 
 
-@bot.command(name='pause', help='Pause the current song')
+@bot.command(
+    name='pause',
+    brief='Pause the current song',
+    help=(
+        'Pauses the song. Use `-resume` to carry on from the same spot.'
+    ),
+    extras={'category': CATEGORY_PLAYBACK, 'examples': ['-pause']},
+)
 async def pause(ctx):
     if player.voice_client and player.voice_client.is_playing():
         player.voice_client.pause()
@@ -183,7 +226,14 @@ async def pause(ctx):
         await ctx.send("Nothing is playing right now!")
 
 
-@bot.command(name='resume', help='Resume the paused song')
+@bot.command(
+    name='resume',
+    brief='Resume a paused song',
+    help=(
+        'Carries on playing a song paused with `-pause`.'
+    ),
+    extras={'category': CATEGORY_PLAYBACK, 'examples': ['-resume']},
+)
 async def resume(ctx):
     if player.voice_client and player.voice_client.is_paused():
         player.voice_client.resume()
@@ -193,7 +243,17 @@ async def resume(ctx):
     else:
         await ctx.send("Nothing is paused!")
 
-@bot.command(name='remove', aliases=["r"], help='Remove a song from queue')
+@bot.command(
+    name='remove',
+    aliases=['r'],
+    brief='Remove a song from the queue',
+    usage='<position>',
+    help=(
+        'Takes one song out of the queue. Use the position number shown by `-queue`, starting at 1.\n'
+        "To skip the song that's playing now, use `-next` instead."
+    ),
+    extras={'category': CATEGORY_QUEUE, 'examples': ['-remove 3', '-r 1']},
+)
 async def remove(ctx, index: int = None):
     """Remove a song from the queue by index."""
     if index is None:
@@ -211,7 +271,19 @@ async def remove(ctx, index: int = None):
     await ctx.send(f"Removed **{removed_song.title}** from the queue.")
 
 
-@bot.command(name='autoplay', aliases=["ap"], help='Toggle autoplay of similar songs when the queue runs out')
+@bot.command(
+    name='autoplay',
+    aliases=['ap'],
+    brief='Keep playing similar songs when the queue runs out',
+    help=(
+        "Turns autoplay on or off. While it's on and the queue runs out, the bot keeps playing songs similar to the last one, using YouTube's Mix for it.\n\n"
+        "• It won't repeat any of the last 50 songs\n"
+        '• It stops when no one is left in the voice channel\n'
+        '• Songs you queue always play first\n'
+        'Autoplay is off whenever the bot restarts.'
+    ),
+    extras={'category': CATEGORY_PLAYBACK, 'examples': ['-autoplay', '-ap']},
+)
 async def autoplay(ctx):
     player.autoplay = not player.autoplay
     player.save_queue_state()
@@ -225,7 +297,15 @@ async def autoplay(ctx):
         await ctx.send("⏹️ Autoplay **disabled**.")
 
 
-@bot.command(name='shuffle', aliases=["s"], help='Shuffle the songs in the queue')
+@bot.command(
+    name='shuffle',
+    aliases=['s'],
+    brief='Shuffle the queue',
+    help=(
+        "Puts the songs in the queue in a random order. The song playing now isn't affected."
+    ),
+    extras={'category': CATEGORY_QUEUE, 'examples': ['-shuffle', '-s']},
+)
 async def shuffle(ctx):
     if len(player.queue) < 2:
         await ctx.send("Need at least 2 songs in the queue to shuffle!")
@@ -235,7 +315,17 @@ async def shuffle(ctx):
     await ctx.send(f"🔀 Shuffled {count} songs in the queue!")
 
 
-@bot.command(name='move', aliases=["mv"], help='Move a song to a new position in the queue')
+@bot.command(
+    name='move',
+    aliases=['mv'],
+    brief='Move a song to another spot in the queue',
+    usage='<from> <to>',
+    help=(
+        'Moves the song at one position to another, using the position numbers shown by `-queue` (starting at 1).\n'
+        '`-move 5 1` makes song 5 play next.'
+    ),
+    extras={'category': CATEGORY_QUEUE, 'examples': ['-move 5 1', '-mv 2 4']},
+)
 async def move(ctx, from_index: int = None, to_index: int = None):
     """Move a song in the queue from one position to another (1-indexed, as shown in -q)."""
     if from_index is None or to_index is None:
@@ -253,7 +343,15 @@ async def move(ctx, from_index: int = None, to_index: int = None):
     await ctx.send(f"Moved **{moved_song.title}** to position {to_index}.")
 
 
-@bot.command(name='next', aliases=["n"],  help='Skip the current song')
+@bot.command(
+    name='next',
+    aliases=['n'],
+    brief='Skip to the next song',
+    help=(
+        "Stops the song that's playing and plays the next one in the queue."
+    ),
+    extras={'category': CATEGORY_PLAYBACK, 'examples': ['-next', '-n']},
+)
 async def skip(ctx):
     if player.voice_client and player.voice_client.is_playing():
         player.voice_client.stop()
@@ -299,7 +397,16 @@ def build_queue_embed(page):
     return embed
 
 
-@bot.command(name='queue', aliases=["q"], help='Show the current queue (use ⬅️ ➡️ to change pages)')
+@bot.command(
+    name='queue',
+    aliases=['q'],
+    brief="Show what's playing and what's next",
+    help=(
+        'Shows the song playing now and the songs coming up, 10 per page, with their position numbers. Click ⬅️ and ➡️ under the message to change pages.\n'
+        'Use the position numbers with `-remove` and `-move`.'
+    ),
+    extras={'category': CATEGORY_QUEUE, 'examples': ['-queue', '-q']},
+)
 async def show_queue(ctx):
     if not player.current_song and len(player.queue) == 0:
         await ctx.send("The queue is empty!")
@@ -348,7 +455,14 @@ async def show_queue(ctx):
             pass
 
 
-@bot.command(name='clear', help='Clear the entire queue')
+@bot.command(
+    name='clear',
+    brief='Remove every song from the queue',
+    help=(
+        'Empties the queue. The song playing now keeps playing; use `-next` to stop it too.'
+    ),
+    extras={'category': CATEGORY_QUEUE, 'examples': ['-clear']},
+)
 async def clear_queue(ctx):
     player.queue.clear()
     player.save_queue_state()
@@ -386,7 +500,15 @@ async def save_spotify_playlist(ctx, name, link):
 
 @bot.command(
     name='playlist_save',
-    help='Save the current queue as a playlist, or link a Spotify playlist: -playlist_save <name> <spotify link>',
+    brief='Save the queue, or a Spotify playlist, by name',
+    usage='<name> [spotify link]',
+    help=(
+        'Two ways to save a playlist:\n\n'
+        "**Save what's playing:** `-playlist_save <name>` saves the current song and the whole queue.\n\n"
+        "**Link a Spotify playlist:** `-playlist_save <name> <spotify link>` saves the link. The songs are read from Spotify each time you load it, so changes made in Spotify show up automatically. Leave out the name to use the playlist's Spotify name. The playlist must be public.\n\n"
+        "Saving with a name that's already used replaces that playlist."
+    ),
+    extras={'category': CATEGORY_PLAYLISTS, 'examples': ['-playlist_save chill', '-playlist_save road trip https://open.spotify.com/playlist/...', '-playlist_save https://open.spotify.com/album/...']},
 )
 async def save_playlist(ctx, *, name):
     # "-playlist_save <name> <spotify link>" or just "-playlist_save <spotify link>"
@@ -413,7 +535,16 @@ async def save_playlist(ctx, *, name):
     await ctx.send(f"💾 Saved playlist **{name}** with {len(songs)} songs!")
 
 
-@bot.command(name='playlist_load', help='Load a saved playlist')
+@bot.command(
+    name='playlist_load',
+    brief='Add a saved playlist to the queue',
+    usage='<name>',
+    help=(
+        "Adds every song of a saved playlist to the end of the queue, and starts playing if nothing is. Joins your voice channel if the bot isn't in one.\n"
+        'Names ignore capital letters. Use `-playlist_list` to see the saved names.'
+    ),
+    extras={'category': CATEGORY_PLAYLISTS, 'examples': ['-playlist_load chill', '-playlist_load road trip']},
+)
 async def load_playlist(ctx, *, name):
     saved_name = find_playlist_name(name)
     if saved_name is None:
@@ -443,7 +574,14 @@ async def load_playlist(ctx, *, name):
         await player.play_next()
 
 
-@bot.command(name='playlist_list', help='List all saved playlists')
+@bot.command(
+    name='playlist_list',
+    brief='List saved playlists',
+    help=(
+        "Shows every saved playlist with its number of songs, or the Spotify playlist it's linked to."
+    ),
+    extras={'category': CATEGORY_PLAYLISTS, 'examples': ['-playlist_list']},
+)
 async def list_playlists(ctx):
     if not player.playlists:
         await ctx.send("No playlists saved yet!")
@@ -461,7 +599,15 @@ async def list_playlists(ctx):
     await ctx.send(embed=embed)
 
 
-@bot.command(name='playlist_delete', help='Delete a saved playlist')
+@bot.command(
+    name='playlist_delete',
+    brief='Delete a saved playlist',
+    usage='<name>',
+    help=(
+        'Deletes a saved playlist from the bot. A linked Spotify playlist is only removed from the bot, not from Spotify.'
+    ),
+    extras={'category': CATEGORY_PLAYLISTS, 'examples': ['-playlist_delete chill']},
+)
 async def delete_playlist(ctx, *, name):
     saved_name = find_playlist_name(name)
     if saved_name is None:
@@ -473,7 +619,15 @@ async def delete_playlist(ctx, *, name):
     await ctx.send(f"🗑️ Deleted playlist **{saved_name}**")
 
 
-@bot.command(name='nowplaying', aliases=["current"], help='Show currently playing song')
+@bot.command(
+    name='nowplaying',
+    aliases=['current'],
+    brief="Show the song that's playing",
+    help=(
+        "Shows the current song's title, who asked for it, its cover and whether it's paused."
+    ),
+    extras={'category': CATEGORY_PLAYBACK, 'examples': ['-nowplaying', '-current']},
+)
 async def now_playing(ctx):
     if not player.current_song:
         await ctx.send("Nothing is playing right now!")

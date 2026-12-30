@@ -14,7 +14,9 @@ A Discord music bot with queue management, saved playlists, smart autoplay, and 
 
 ## Commands
 
-The command prefix is `-`. Run `-help` in Discord to see all commands.
+The command prefix is `-`. Run `-help` in Discord to see all commands by category, or `-help <command>` (like `-help play`) for how to use one, with examples.
+
+Each command's help text lives in its `@bot.command(...)` decorator in [`discord_music_bot.py`](src/groovier/scripts/discord_music_bot.py): `brief` for the `-help` list, `usage` and `help` for its own page, and `extras` for its category and examples. [`help_command.py`](src/groovier/scripts/help_command.py) sets the categories and the order commands are listed in.
 
 ### Playback
 
