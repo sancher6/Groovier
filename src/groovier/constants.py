@@ -14,6 +14,9 @@ QUEUE_FILE = Path(os.getenv('QUEUE_FILE', ROOT_DIR / 'current_queue.json'))
 AUTOPLAY_CANDIDATES = 25    # how many related tracks to look through
 AUTOPLAY_HISTORY_SIZE = 50  # recently played songs autoplay won't repeat
 
+# Get a new stream URL if the stored one expires within the song's length plus this many seconds
+STREAM_URL_EXPIRY_MARGIN = 300
+
 # YT-DLP options
 YTDL_FORMAT_OPTIONS = {
     'format': 'bestaudio/best',

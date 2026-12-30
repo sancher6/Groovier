@@ -1,4 +1,5 @@
 import json
+import time
 import random
 import asyncio
 import yt_dlp
@@ -7,6 +8,7 @@ import subprocess
 
 from pathlib import Path
 from collections import deque
+from urllib.parse import urlparse, parse_qs
 
 from groovier.constants import *
 from groovier.models.song import Song
@@ -20,6 +22,24 @@ ytdl_related = yt_dlp.YoutubeDL({
     'extract_flat': 'in_playlist',
     'playlistend': AUTOPLAY_CANDIDATES,
 })
+
+def stream_url_expiring(url, duration):
+    """True if a YouTube stream URL has expired, or will before the song could finish playing.
+
+    yt-dlp gives temporary googlevideo.com URLs (about 6 hours) with the expiry time in
+    the 'expire' query parameter, so songs from saved playlists or a long queue go stale.
+    """
+    if not url:
+        return True
+    expire = parse_qs(urlparse(url).query).get('expire')
+    if not expire:
+        return False
+    try:
+        expires_at = int(expire[0])
+    except ValueError:
+        return True
+    return expires_at - time.time() < (duration or 0) + STREAM_URL_EXPIRY_MARGIN
+
 
 class MusicPlayer:
     def __init__(self, bot):
@@ -118,6 +138,21 @@ class MusicPlayer:
             print(f"Error searching song: {e}")
             return None
 
+    async def refresh_stream_url(self, song):
+        """Get a new stream URL for song if its stored one has expired. Returns False if it can't be found."""
+        if not stream_url_expiring(song.url, song.duration):
+            return True
+
+        result = await self.search_song(song.source_query)
+        if not result:
+            return False
+
+        song.url, _, duration, thumbnail, video_id = result
+        song.duration = song.duration or duration
+        song.thumbnail = song.thumbnail or thumbnail
+        song.video_id = song.video_id or video_id
+        return True
+
     def has_listeners(self):
         """True if anyone other than bots is in the bot's voice channel."""
         if not self.voice_client or not self.voice_client.channel:
@@ -187,6 +222,13 @@ class MusicPlayer:
             self.current_song = self.queue.popleft()
             self.is_playing = True
             self.is_paused = False
+            self.save_queue_state()
+
+            if not await self.refresh_stream_url(self.current_song):
+                print(f"Could not get a stream for '{self.current_song.title}', skipping it.")
+                await self.play_next()
+                return
+
             if self.current_song.video_id:
                 self.history.append(self.current_song.video_id)
 

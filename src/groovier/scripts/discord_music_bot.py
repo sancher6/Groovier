@@ -325,37 +325,57 @@ async def clear_queue(ctx):
 # Playlist Commands 
 #####################################################################################################################################
 
+def find_playlist_name(name):
+    """Return the saved playlist name matching name (ignoring case and extra spaces), or None."""
+    name = name.strip()
+    if name in player.playlists:
+        return name
+    return next((saved for saved in player.playlists if saved.lower() == name.lower()), None)
+
+
 @bot.command(name='playlist_save', help='Save current queue as a playlist')
 async def save_playlist(ctx, *, name):
     if not player.current_song and len(player.queue) == 0:
         await ctx.send("Nothing to save! The queue is empty.")
         return
-    
+
     songs = []
     if player.current_song:
         songs.append(player.current_song)
     songs.extend(list(player.queue))
-    
-    player.playlists[name] = songs
+
+    # Overwrite an existing playlist with the same name in any letter case
+    name = find_playlist_name(name) or name.strip()
+    # Copies, so later changes to queued songs don't alter the saved playlist
+    player.playlists[name] = [song.copy() for song in songs]
     player.save_playlists()
-    
+
     await ctx.send(f"💾 Saved playlist **{name}** with {len(songs)} songs!")
 
 
 @bot.command(name='playlist_load', help='Load a saved playlist')
 async def load_playlist(ctx, *, name):
-    if name not in player.playlists:
+    saved_name = find_playlist_name(name)
+    if saved_name is None:
         await ctx.send(f"❌ Playlist **{name}** not found!")
         return
-    
-    if not player.voice_client:
+
+    if not ctx.author.voice:
+        await ctx.send("You need to be in a voice channel!")
+        return
+
+    if not player.voice_client or not player.voice_client.is_connected():
         await join(ctx)
-    
-    songs = player.playlists[name]
-    for song in songs:
-        await player.add_to_queue(song)
-    
-    await ctx.send(f"✅ Loaded playlist **{name}** ({len(songs)} songs)")
+
+    # Copies, so playing (which may update a song's stream URL) doesn't touch the saved playlist
+    songs = [song.copy() for song in player.playlists[saved_name]]
+    player.queue.extend(songs)
+    player.save_queue_state()
+
+    await ctx.send(f"✅ Loaded playlist **{saved_name}** ({len(songs)} songs)")
+
+    if not player.is_playing:
+        await player.play_next()
 
 
 @bot.command(name='playlist_list', help='List all saved playlists')
@@ -378,13 +398,14 @@ async def list_playlists(ctx):
 
 @bot.command(name='playlist_delete', help='Delete a saved playlist')
 async def delete_playlist(ctx, *, name):
-    if name not in player.playlists:
+    saved_name = find_playlist_name(name)
+    if saved_name is None:
         await ctx.send(f"❌ Playlist **{name}** not found!")
         return
-    
-    del player.playlists[name]
+
+    del player.playlists[saved_name]
     player.save_playlists()
-    await ctx.send(f"🗑️ Deleted playlist **{name}**")
+    await ctx.send(f"🗑️ Deleted playlist **{saved_name}**")
 
 
 @bot.command(name='nowplaying', aliases=["current"], help='Show currently playing song')
