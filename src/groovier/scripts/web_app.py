@@ -43,14 +43,19 @@ def get_playlists():
     """API endpoint to get all playlists"""
     playlists = load_playlists()
     # Convert to list format for easier frontend handling
-    playlist_list = [
-        {
-            'name': name,
-            'songs': songs,
-            'count': len(songs)
-        }
-        for name, songs in playlists.items()
-    ]
+    playlist_list = []
+    for name, playlist in playlists.items():
+        if isinstance(playlist, dict):
+            # Linked Spotify playlist: its tracks are only read from Spotify when it's loaded
+            playlist_list.append({
+                'name': name,
+                'songs': [],
+                'count': None,
+                'spotify_url': playlist.get('spotify_url'),
+                'spotify_name': playlist.get('spotify_name'),
+            })
+        else:
+            playlist_list.append({'name': name, 'songs': playlist, 'count': len(playlist)})
     return jsonify(playlist_list)
 
 def main():

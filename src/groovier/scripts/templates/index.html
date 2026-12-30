@@ -671,7 +671,7 @@
                 const playlistsHtml = playlists.map(playlist => `
                     <div class="playlist-card" onclick="showPlaylist('${escapeHtml(playlist.name)}')">
                         <div class="playlist-name">${escapeHtml(playlist.name)}</div>
-                        <div class="playlist-count">${playlist.count} songs</div>
+                        <div class="playlist-count">${playlist.count === null ? `Spotify: ${escapeHtml(playlist.spotify_name || 'linked playlist')}` : `${playlist.count} songs`}</div>
                     </div>
                 `).join('');
                 

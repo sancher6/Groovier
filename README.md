@@ -5,6 +5,7 @@ A Discord music bot with queue management, saved playlists, smart autoplay, and 
 ## Features
 
 - Play songs from YouTube by URL or search
+- Play Spotify tracks, albums and playlists, and save Spotify playlists that stay in sync
 - A queue you can page through, reorder, shuffle and trim
 - Saved playlists
 - **Smart autoplay**: when the queue runs out, Groovier keeps playing similar songs
@@ -21,7 +22,7 @@ The command prefix is `-`. Run `-help` in Discord to see all commands.
 |---|---|---|
 | `-join` | | Join your voice channel |
 | `-leave` | | Leave the voice channel and clear the queue |
-| `-play <song or URL>` | `-p` | Play a song, or add it to the queue if something is already playing |
+| `-play <song or URL>` | `-p` | Play a song, or add it to the queue if something is already playing. Takes a search, a YouTube URL, or a Spotify track, album or playlist link |
 | `-pause` | | Pause the current song |
 | `-resume` | | Resume the paused song |
 | `-next` | `-n` | Skip the current song |
@@ -45,9 +46,22 @@ Positions are the numbers shown in `-queue`, starting at 1.
 | Command | Description |
 |---|---|
 | `-playlist_save <name>` | Save the current song and queue as a playlist |
+| `-playlist_save <name> <spotify link>` | Save a link to a Spotify playlist or album. Leave out the name to use Spotify's |
 | `-playlist_load <name>` | Add a saved playlist to the queue |
 | `-playlist_list` | List saved playlists |
 | `-playlist_delete <name>` | Delete a saved playlist |
+
+Playlist names ignore capital letters.
+
+### Spotify
+
+Spotify doesn't let bots stream its music, so Groovier reads the track list from Spotify and plays each song from YouTube. It searches for "artist - song" when a song is about to play, and picks the result closest in length to the Spotify track, avoiding live versions, covers and remixes. Each match is remembered, so a song is only searched for once.
+
+The easiest way to keep a playlist is to build it in Spotify and save its link with `-playlist_save roadtrip <spotify link>`. Each `-playlist_load roadtrip` reads the playlist from Spotify again, so songs you add or remove in Spotify show up automatically.
+
+- The playlist must be **public**. Spotify's own playlists (Discover Weekly, Daily Mixes, editorial playlists) can't be read by bots.
+- At most 500 songs are queued from one link (`MAX_SPOTIFY_TRACKS` in [`src/groovier/constants.py`](src/groovier/constants.py)).
+- If a song plays the wrong version, the YouTube search matched a different upload.
 
 ### Autoplay
 
@@ -82,7 +96,11 @@ Create `src/groovier/scripts/.env` containing your token:
 
 ```env
 DISCORD_TOKEN=your-bot-token
+SPOTIFY_CLIENT_ID=your-spotify-client-id
+SPOTIFY_CLIENT_SECRET=your-spotify-client-secret
 ```
+
+The Spotify settings are optional; without them, Spotify links get an error and everything else works. To get them, log in to the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), create an app (any redirect URI, e.g. `http://127.0.0.1:8888/callback`, and select **Web API**), and copy the app's client ID and client secret from its settings.
 
 ### Run locally
 
@@ -162,7 +180,8 @@ Groovier/
 │   ├── constants.py              # File paths, autoplay, yt-dlp and FFmpeg settings
 │   ├── models/
 │   │   ├── music_player.py       # Queue, playback, autoplay and idle disconnect
-│   │   └── song.py               # Song model
+│   │   ├── song.py               # Song model
+│   │   └── spotify.py            # Reads Spotify track lists
 │   └── scripts/
 │       ├── discord_music_bot.py  # Discord bot and commands (`uv run local`)
 │       ├── web_app.py            # Flask web app (`uv run web`)
@@ -172,4 +191,4 @@ Groovier/
 └── pyproject.toml
 ```
 
-`playlists.json` and `current_queue.json` are created automatically, in the project root by default or wherever `PLAYLISTS_FILE` and `QUEUE_FILE` point.
+`playlists.json`, `current_queue.json` and `spotify_matches.json` are created automatically, in the project root by default or wherever `PLAYLISTS_FILE`, `QUEUE_FILE` and `SPOTIFY_MATCHES_FILE` point. `spotify_matches.json` goes next to `playlists.json` unless you set its own location.

@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 
 from groovier.models.music_player import MusicPlayer
 from groovier.models.song import Song
+from groovier.models.spotify import SpotifyError, is_spotify_link
 from groovier.constants import *
 
 # Bot setup
@@ -111,7 +112,36 @@ async def join(ctx):
 #####################################################################################################################################
 
 
-@bot.command(name='play', aliases=["p"], help='Play a song (URL or search query)')
+async def queue_spotify(ctx, link):
+    """Queue every track of a Spotify track, album or playlist link. Returns False if that failed."""
+    await ctx.send("🔍 Reading Spotify link...")
+    try:
+        name, tracks = await player.spotify.fetch_tracks(link)
+    except SpotifyError as e:
+        await ctx.send(f"❌ {e}")
+        return False
+
+    if not tracks:
+        await ctx.send(f"❌ **{name}** has no tracks that can be played.")
+        return False
+
+    skipped = max(0, len(tracks) - MAX_SPOTIFY_TRACKS)
+    songs = player.songs_from_spotify(tracks[:MAX_SPOTIFY_TRACKS], str(ctx.author))
+    player.queue.extend(songs)
+    player.save_queue_state()
+
+    if len(songs) == 1:
+        await ctx.send(f"✅ Added to queue: **{songs[0].title}** (Position: {len(player.queue)})")
+    else:
+        note = f" (only the first {MAX_SPOTIFY_TRACKS}; {skipped} more were left out)" if skipped else ""
+        await ctx.send(f"✅ Added {len(songs)} songs from **{name}**{note}")
+
+    if not player.is_playing:
+        await player.play_next()
+    return True
+
+
+@bot.command(name='play', aliases=["p"], help='Play a song (YouTube URL, Spotify link or search)')
 async def play(ctx, *, query):
     if not ctx.author.voice:
         await ctx.send("You need to be in a voice channel!")
@@ -119,6 +149,10 @@ async def play(ctx, *, query):
     
     if not player.voice_client:
         await join(ctx)
+
+    if is_spotify_link(query):
+        await queue_spotify(ctx, query)
+        return
     
     await ctx.send(f"🔍 Searching for: {query}")
     
@@ -333,8 +367,34 @@ def find_playlist_name(name):
     return next((saved for saved in player.playlists if saved.lower() == name.lower()), None)
 
 
-@bot.command(name='playlist_save', help='Save current queue as a playlist')
+async def save_spotify_playlist(ctx, name, link):
+    """Save a link to a Spotify playlist or album, whose tracks are read from Spotify on each load."""
+    try:
+        spotify_name, tracks = await player.spotify.fetch_tracks(link)
+    except SpotifyError as e:
+        await ctx.send(f"❌ {e}")
+        return
+
+    name = find_playlist_name(name or spotify_name) or (name or spotify_name).strip()
+    player.playlists[name] = {'spotify_url': link.strip('<>'), 'spotify_name': spotify_name}
+    player.save_playlists()
+    await ctx.send(
+        f"💾 Saved **{name}**, linked to Spotify's **{spotify_name}** ({len(tracks)} songs right now). "
+        "Changes made in Spotify will show up each time it's loaded."
+    )
+
+
+@bot.command(
+    name='playlist_save',
+    help='Save the current queue as a playlist, or link a Spotify playlist: -playlist_save <name> <spotify link>',
+)
 async def save_playlist(ctx, *, name):
+    # "-playlist_save <name> <spotify link>" or just "-playlist_save <spotify link>"
+    parts = name.rsplit(maxsplit=1)
+    if is_spotify_link(parts[-1]):
+        await save_spotify_playlist(ctx, parts[0] if len(parts) == 2 else None, parts[-1])
+        return
+
     if not player.current_song and len(player.queue) == 0:
         await ctx.send("Nothing to save! The queue is empty.")
         return
@@ -367,8 +427,13 @@ async def load_playlist(ctx, *, name):
     if not player.voice_client or not player.voice_client.is_connected():
         await join(ctx)
 
+    playlist = player.playlists[saved_name]
+    if isinstance(playlist, dict):
+        await queue_spotify(ctx, playlist['spotify_url'])
+        return
+
     # Copies, so playing (which may update a song's stream URL) doesn't touch the saved playlist
-    songs = [song.copy() for song in player.playlists[saved_name]]
+    songs = [song.copy() for song in playlist]
     player.queue.extend(songs)
     player.save_queue_state()
 
@@ -386,12 +451,12 @@ async def list_playlists(ctx):
     
     embed = discord.Embed(title="📚 Saved Playlists", color=discord.Color.green())
     
-    for name, songs in player.playlists.items():
-        embed.add_field(
-            name=name,
-            value=f"{len(songs)} songs",
-            inline=True
-        )
+    for name, playlist in player.playlists.items():
+        if isinstance(playlist, dict):
+            value = f"🟢 Spotify: [{playlist['spotify_name']}]({playlist['spotify_url']})"
+        else:
+            value = f"{len(playlist)} songs"
+        embed.add_field(name=name, value=value, inline=True)
     
     await ctx.send(embed=embed)
 

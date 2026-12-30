@@ -10,7 +10,7 @@ def video_id_from_thumbnail(thumbnail):
 
 
 class Song:
-    def __init__(self, url, title, duration, thumbnail, requester, video_id=None):
+    def __init__(self, url, title, duration, thumbnail, requester, video_id=None, spotify_id=None):
         self.url = url
         self.title = title
         self.duration = duration
@@ -18,6 +18,8 @@ class Song:
         self.requester = requester
         # YouTube video ID, used by autoplay to find related tracks
         self.video_id = video_id
+        # Set for songs from Spotify, which are found on YouTube when they're about to play
+        self.spotify_id = spotify_id
 
     def to_dict(self):
         return {
@@ -27,26 +29,26 @@ class Song:
             'thumbnail': self.thumbnail,
             'requester': self.requester,
             'video_id': self.video_id,
+            'spotify_id': self.spotify_id,
         }
 
     @classmethod
     def from_dict(cls, data):
         return cls(
-            data['url'],
+            data.get('url'),
             data['title'],
-            data['duration'],
-            data['thumbnail'],
-            data['requester'],
+            data.get('duration', 0),
+            data.get('thumbnail', ''),
+            data.get('requester', ''),
             # Older saved playlists don't store the video ID, so recover it from the thumbnail
             data.get('video_id') or video_id_from_thumbnail(data.get('thumbnail')),
+            data.get('spotify_id'),
         )
 
     def copy(self):
         return Song.from_dict(self.to_dict())
 
     @property
-    def source_query(self):
-        """A lasting way to find this song again (the stream URL in self.url expires)."""
-        if self.video_id:
-            return f"https://www.youtube.com/watch?v={self.video_id}"
-        return f"ytsearch1:{self.title}"
+    def watch_url(self):
+        """The song's YouTube page, a lasting way to get a new stream URL (self.url expires)."""
+        return f"https://www.youtube.com/watch?v={self.video_id}" if self.video_id else None
