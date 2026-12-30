@@ -4,3 +4,9 @@ __pycache__
 temp.yaml
 .venv
 current_queue.json
+
+# Secrets must never be baked into the published image
+.env
+.env.*
+**/.env
+**/.env.*
